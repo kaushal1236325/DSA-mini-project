@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Airport Baggage Claim (Enhanced)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #e0f7fa;
+            padding: 20px;
+        }
+        .container {
+            background-color: #fff;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 6px 12px rgba(0, 0, 0, 0.15);
+            width: 90%;
+            max-width: 700px;
+            text-align: center;
+            position: relative; /* Needed for the modal overlay */
+        }
+        h1 { color: #00796b; margin-bottom: 5px; }
+        .subtitle { font-size: 1.1em; color: #555; margin-bottom: 25px; }
+        
+        /* --- Info Bar --- */
+        .info-bar {
+            display: flex;
+            justify-content: space-around;
+            padding: 10px 0;
+            background-color: #b2ebf2;
+            border-radius: 6px;
+            margin-bottom: 20px;
+            font-weight: bold;
+        }
+        #missedCount { color: #d32f2f; }
+        #score { color: #388e3c; }
+
+        /* --- Conveyor Belt Styling (Visual Queue) --- */
+        .conveyor-belt {
+            display: flex;
+            align-items: center;
+            height: 80px;
+            background-color: #424242;
+            border-radius: 8px;
+            padding: 5px;
+            margin-bottom: 20px;
+            overflow-x: hidden;
+            justify-content: flex-start;
+        }
+        .luggage-item {
+            width: 70px;
+            height: 60px;
+            background-color: #ffb74d;
+            border: 2px solid #ff9800;
+            border-radius: 4px;
+            margin-right: 15px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 10px;
+            color: #333;
+            font-weight: bold;
+            flex-shrink: 0;
+        }
+        .conveyor-belt > .luggage-item:first-child {
+            background-color: #a5d6a7 !important;
+            border: 3px solid #4caf50;
+            box-shadow: 0 0 10px #4caf50;
+        }
+
+        /* --- Controls --- */
+        .controls {
+            display: flex;
+            justify-content: center;
+            gap: 15px;
+        }
+        button {
+            padding: 12px 20px;
+            font-size: 16px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background-color 0.3s, transform 0.1s;
+            font-weight: bold;
+        }
+        #claimButton { background-color: #00aaff; color: white; }
+        #claimButton:hover:not(:disabled) { background-color: #008cc9; transform: scale(1.05); }
+        #startStopButton { background-color: #4CAF50; color: white; }
+        #startStopButton.pause { background-color: #ff9800; }
+        #startStopButton:hover { background-color: #388e3c; }
+        
+        /* --- Modal/Overlay Styling --- */
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0, 0, 0, 0.7);
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            border-radius: 10px;
+            z-index: 10;
+        }
+        .hidden { display: none; }
+        .overlay h2 { margin-bottom: 20px; }
+        .overlay button { margin: 10px; }
+
+        /* --- Difficulty Selector --- */
+        #difficultySelector label { margin-right: 15px; font-weight: normal; }
+        #difficultySelector input { margin-right: 5px; }
+
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Airport Baggage Claim 🛄</h1>
+    <div class="subtitle">Claim the bag at the front (left) of the belt before the queue gets too long!</div>
+
+    <div class="info-bar">
+        <div>Score: <span id="score">0</span></div>
+        <div>Missed Bags: <span id="missedCount">0</span>/<span id="maxMissedDisplay">3</span></div>
+        <div>Difficulty: <span id="difficultyDisplay">Easy</span></div>
+    </div>
+
+    <div class="conveyor-belt" id="belt">
+        </div>
+
+    <div class="controls">
+        <button id="startStopButton" onclick="toggleGame()">Start Game</button>
+        <button id="claimButton" onclick="claimLuggage()" disabled>CLAIM BAG (Dequeue)</button>
+    </div>
+
+    <div class="overlay" id="gameOverlay">
+        <h2 id="overlayTitle">Welcome to Baggage Claim!</h2>
+        
+        <div id="difficultySelector">
+            <p>Choose Difficulty:</p>
+            <input type="radio" id="easy" name="difficulty" value="Easy" checked>
+            <label for="easy">Easy (Spawn: 2.5s)</label><br>
+            <input type="radio" id="medium" name="difficulty" value="Medium">
+            <label for="medium">Medium (Spawn: 1.8s)</label><br>
+            <input type="radio" id="hard" name="difficulty" value="Hard">
+            <label for="hard">Hard (Spawn: 1.0s)</label>
+        </div>
+
+        <button id="overlayStartButton" onclick="startGame()">Start Claiming!</button>
+        <button id="overlayResumeButton" onclick="toggleGame()" class="hidden">Resume Game</button>
+        <button id="overlayRestartButton" onclick="window.location.reload()" class="hidden">Restart</button>
+    </div>
+</div>
+
+<script>
+    // --- Configuration ---
+    const DIFFICULTY_SETTINGS = {
+        'Easy': { spawnRate: 2500, missLimit: 3, passThreshold: 5 },
+        'Medium': { spawnRate: 1800, missLimit: 4, passThreshold: 4 },
+        'Hard': { spawnRate: 1000, missLimit: 5, passThreshold: 3 }
+    };
+    
+    // --- Game State ---
+    let baggageQueue = []; 
+    let score = 0;
+    let missedCount = 0;
+    let bagIdCounter = 1;
+    let isGameRunning = false;
+    let gameInterval;
+    let currentDifficulty = 'Easy';
+    
+    const LUGGAGE_COLORS = ["#ffb74d", "#90a4ae", "#f06292", "#ffee58", "#4db6ac"];
+
+    // --- Core Game Functions ---
+
+    function setupDifficulty(level) {
+        currentDifficulty = level;
+        const settings = DIFFICULTY_SETTINGS[level];
+        document.getElementById('maxMissedDisplay').textContent = settings.missLimit;
+        document.getElementById('difficultyDisplay').textContent = level;
+        return settings;
+    }
+
+    function updateDisplay() {
+        document.getElementById('score').textContent = score;
+        document.getElementById('missedCount').textContent = `${missedCount}/${DIFFICULTY_SETTINGS[currentDifficulty].missLimit}`;
+        
+        const belt = document.getElementById('belt');
+        belt.innerHTML = ''; 
+
+        baggageQueue.forEach((bagId, index) => {
+            const bag = document.createElement('div');
+            bag.className = 'luggage-item';
+            bag.style.backgroundColor = LUGGAGE_COLORS[index % LUGGAGE_COLORS.length]; 
+            bag.textContent = `Bag #${bagId}`;
+            belt.appendChild(bag);
+        });
+
+        document.getElementById('claimButton').disabled = !isGameRunning || baggageQueue.length === 0;
+    }
+
+    function spawnLuggage() {
+        if (!isGameRunning) return;
+
+        const newBagId = bagIdCounter++;
+        baggageQueue.push(newBagId); // ENQUEUE operation
+        updateDisplay();
+    }
+
+    function claimLuggage() {
+        if (!isGameRunning || baggageQueue.length === 0) return;
+
+        const claimedBagId = baggageQueue.shift(); // DEQUEUE operation
+        score += 10;
+        updateDisplay();
+        
+        document.getElementById('startStopButton').classList.remove('pause');
+        document.getElementById('startStopButton').textContent = 'Pause Game';
+    }
+
+    function beltTick() {
+        if (!isGameRunning) return;
+        
+        const settings = DIFFICULTY_SETTINGS[currentDifficulty];
+
+        // Logic for missed bags: If the queue length exceeds the threshold, the oldest bag is missed.
+        if (baggageQueue.length > settings.passThreshold) { 
+            const missedBagId = baggageQueue.shift(); // Bag passes the zone
+            missedCount++;
+            updateDisplay();
+
+            if (missedCount >= settings.missLimit) {
+                endGame(false); // Game Over by missing limit
+            }
+        }
+    }
+
+    // --- Control and State Functions ---
+
+    function startGame() {
+        // 1. Get Difficulty
+        const selectedDifficulty = document.querySelector('input[name="difficulty"]:checked').value;
+        const settings = setupDifficulty(selectedDifficulty);
+
+        // 2. Reset and Setup
+        baggageQueue = [];
+        score = 0;
+        missedCount = 0;
+        bagIdCounter = 1;
+        isGameRunning = true;
+        
+        // 3. Hide Overlay
+        document.getElementById('gameOverlay').classList.add('hidden');
+        document.getElementById('startStopButton').textContent = 'Pause Game';
+        document.getElementById('startStopButton').classList.remove('pause');
+        
+        // 4. Start Tickers
+        spawnLuggage(); // Spawn first bag
+        gameInterval = setInterval(() => {
+            spawnLuggage();
+            beltTick(); 
+        }, settings.spawnRate);
+
+        updateDisplay();
+    }
+
+    function toggleGame() {
+        if (isGameRunning) {
+            // PAUSE
+            clearInterval(gameInterval);
+            isGameRunning = false;
+            
+            document.getElementById('overlayTitle').textContent = "Game Paused";
+            document.getElementById('difficultySelector').classList.add('hidden');
+            document.getElementById('overlayStartButton').classList.add('hidden');
+            document.getElementById('overlayResumeButton').classList.remove('hidden');
+            document.getElementById('overlayRestartButton').classList.remove('hidden');
+            document.getElementById('gameOverlay').classList.remove('hidden');
+            
+            document.getElementById('startStopButton').textContent = 'Resume Game';
+            document.getElementById('startStopButton').classList.add('pause');
+        } else {
+            // RESUME
+            const settings = DIFFICULTY_SETTINGS[currentDifficulty];
+            gameInterval = setInterval(() => {
+                spawnLuggage();
+                beltTick(); 
+            }, settings.spawnRate);
+            isGameRunning = true;
+
+            document.getElementById('gameOverlay').classList.add('hidden');
+            document.getElementById('startStopButton').textContent = 'Pause Game';
+            document.getElementById('startStopButton').classList.remove('pause');
+            updateDisplay();
+        }
+    }
+
+    function endGame(isWin) {
+        clearInterval(gameInterval);
+        isGameRunning = false;
+        
+        document.getElementById('overlayTitle').innerHTML = isWin ? 
+            `🎉 You Won! Final Score: ${score} 🎉` :
+            `💔 Game Over! Final Score: ${score} 💔`;
+            
+        // Show End Game screen
+        document.getElementById('difficultySelector').classList.add('hidden');
+        document.getElementById('overlayStartButton').classList.add('hidden');
+        document.getElementById('overlayResumeButton').classList.add('hidden');
+        document.getElementById('overlayRestartButton').classList.remove('hidden');
+        document.getElementById('gameOverlay').classList.remove('hidden');
+        
+        document.getElementById('startStopButton').disabled = true;
+        document.getElementById('claimButton').disabled = true;
+    }
+    
+    // Initial setup to show the start screen
+    document.addEventListener('DOMContentLoaded', () => {
+         setupDifficulty('Easy');
+         updateDisplay();
+         document.getElementById('startStopButton').onclick = toggleGame;
+         document.getElementById('startStopButton').textContent = 'Start Game';
+    });
+
+</script>
+</body>
+</html>
